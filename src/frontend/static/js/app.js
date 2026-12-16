@@ -709,7 +709,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (sessions.length === 0) {
             container.innerHTML = `
                 <div style="text-align: center; color: var(--text-dim); padding: 35px;">
-                    Awaiting RFC 8981 address rotation events (addresses rotate automatically every 60s)...
+                    Awaiting RFC 8981 address rotation events (temporary-address lifetime is configured in the topology; rotation timing may vary)...
                 </div>
             `;
             return;

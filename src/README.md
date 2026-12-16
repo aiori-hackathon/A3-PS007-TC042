@@ -24,29 +24,29 @@
 7. [Adversary Models & Attack Scenarios](#7-adversary-models--attack-scenarios)
 8. [REST API & Telemetry Event Schema](#8-rest-api--telemetry-event-schema)
 9. [Zero-MAC Compliance Verification Command](#9-zero-mac-compliance-verification-command)
-10. [Mathematical Foundations, Benchmark Findings & Comparisons](Data%20and%20Testing.md)
-11. [AIORI Infrastructure & API Integration Blueprint (30 Marks)](AIORI_INTEGRATION.md)
+10. [Implementation Parameters & Testing Evidence](Data%20and%20Testing.md)
+11. [AIORI Integration Status](AIORI_INTEGRATION.md)
 
 ---
 
 ## 1. Executive Summary & Problem Statement
 
-Internet of Things (IoT) endpoints deployed in modern IPv6 subnets utilize **RFC 8981 (Privacy Extensions for SLAAC)** to prevent tracking by third-party observers. Endpoints periodically randomize their interface identifiers (IIDs) and rotate their global unicast IPv6 addresses (e.g., every 60 seconds).
+Internet of Things (IoT) endpoints can use **RFC 8981 (Privacy Extensions for SLAAC)** to reduce address-based tracking. The Mininet profile configures a 60-second preferred lifetime for temporary addresses; actual kernel rotation timing can vary.
 
 In conventional Network Intrusion Detection Systems (NIDS), operators track rotating addresses by binding them back to Layer 2 Ethernet MAC addresses (`Ether.src`). However, in zero-trust, privacy-preserving, or multi-tenant subnets, **hardware MAC fingerprinting is strictly forbidden** due to surveillance risks, device profiling, and regulatory requirements.
 
-Furthermore, attackers exploit RFC 8981 address rotation by generating **rotating-source Neighbor Discovery Protocol (NDP) floods**, which completely blind legacy per-IP rate limiters.
+Address rotation can undermine per-IP rate limiting when each source address remains below the configured threshold.
 
 ### The PS-007 Solution:
-1. **Zero Hardware MAC Fingerprinting:** All Layer 2 Ethernet source addresses are stripped and dropped immediately upon ingress. No MAC address is ever recorded in RAM, persisted to disk, or broadcast in telemetry.
+1. **MAC-minimized attribution:** The attribution logic does not read or store `Ether.src`; it uses VLAN/session anchors instead.
 2. **Deterministic Link-Anchor Attribution:** OpenFlow 1.3 pushes an 802.1Q VLAN tag (`4100 + in_port`) on mirrored packets. The monitor derives a local session anchor (`SES-PORTxx`) directly from physical switch topology.
-3. **Epoch-Keyed Ephemeral Pseudonyms:** Anchors map to short-lived, un-linkable 8-character pseudonyms:
+3. **Epoch-Keyed Pseudonyms:** Anchors map to 8-character pseudonyms:
    $$P = \text{HMAC-SHA256}(K_{\text{epoch}}, \; \text{tenant} \parallel \text{session})[0:8]$$
    *(Implemented as `P = HMAC(K_epoch, tenant || session_id)[:8]`)*
-4. **Passive RFC 4862 DAD Tracking (Primary Mode A):** IoT clients remain 100% black boxes running standard Linux kernel networking. Rotations are captured passively via Duplicate Address Detection Neighbor Solicitations with strict rate bounding.
+4. **Passive RFC 4862 DAD Tracking (Primary Mode A):** In the Mininet setup, DAD Neighbor Solicitations can be observed passively and checked against configured rate bounds; no production endpoint deployment is demonstrated.
 5. **Multi-Layer Protocol Anomaly Detection:** Replaces flawed Median Absolute Deviation (MAD) heuristics with RFC 4861 token buckets, $n$-of-$m$ hysteresis, CUSUM drift detection, target cardinality scanning, and RFC 6105 RA-Guard.
-6. **Web Dashboard:** Clean, high-performance monitoring web dashboard running on Flask with dedicated pages for client tracking, 2D topology mapping, attack logs, live stream console, and IP rotation chains.
-7. **AIORI-IMN Edge Measurement Integration:** Standardized telemetry and probe APIs designed for upstream integration with the national AIORI infrastructure. For the complete 30-mark implementation guide and code skeletons, see [`AIORI_INTEGRATION.md`](AIORI_INTEGRATION.md).
+6. **Web Dashboard:** Flask dashboard with pages for client tracking, topology mapping, attack logs, live event display, and IP history.
+7. **AIORI preparation:** A local JSONL adapter exists, but no official AIORI endpoint, schema, credentials, or live publication is configured. See [`AIORI_INTEGRATION.md`](AIORI_INTEGRATION.md).
 
 ---
 
@@ -150,7 +150,7 @@ mininet> h1 ping -6 -c 5 fd00:abcd::1
 - The clients broadcast RFC 4862 DAD Neighbor Solicitations.
 - The Attribution Engine binds each address to physical ports (`SES-PORT03`, `SES-PORT04`) and maps them to pseudonyms (e.g., `P_9A3B09E4`).
 - The clients appear automatically in the dashboard client table and on the 2D network map.
-- **Every 60 seconds**, the Linux kernel automatically rotates to a new temporary IPv6 address. The dashboard seamlessly records the new address in `5- ip rotation history` while preserving the authenticated session. You can inspect the client's current kernel addresses directly:
+- The Mininet profile configures a 60-second preferred lifetime for temporary IPv6 addresses. Kernel rotation timing may vary; verify whether address changes appear in `5- ip rotation history`. Inspect current addresses with:
   ```bash
   mininet> h1 ip -6 addr show dev h1-eth0
   ```
@@ -166,13 +166,7 @@ mininet> h4 python3 attacks/rogue_ra.py
 ```
 *(Or with options: `mininet> h4 python3 attacks/rogue_ra.py --mode lifetime0`)*
 
-*Detection Result:*
-- The monitor immediately intercepts the unauthorized RA arriving on client access port 4.
-- `RogueRADetector` triggers `ROGUE_RA_UNAUTHORIZED_SOURCE` (Critical).
-- In the Web Dashboard:
-  - Node `h4` turns **solid crimson red** on the **`2- network map`**.
-  - Row `SES-PORT04` turns red with a `ROGUE ATTACKER` badge on **`1- list clients`**.
-  - A detailed violation record appears under **`3- attack logs`**.
+*Expected behavior (not a measured result):* If the packet is captured and the detector's conditions are met, the monitor is intended to emit an unauthorized-RA alert. Dashboard presentation and successful switch mitigation depend on the running configuration and should be verified during a test.
 
 ##### Attack Scenario B: Rotating-Source NDP Flood & Network Sweep
 Execute the flood script from client `h3` directly in Mininet:
@@ -181,10 +175,10 @@ mininet> h3 python3 attacks/ndp_flood.py
 ```
 *(Or with options: `mininet> h3 python3 attacks/ndp_flood.py -t NS -r 15.0 --rotate-sec 2.0 --scan`)*
 
-*Detection Result:*  
+*Expected behavior (not a latency benchmark):*
 - The attacker randomizes their source IPv6 address every 2 seconds to evade traditional per-IP rate limiters.
 - Because all packets arrive from physical Port 3, the monitor maps every rotating IP to the **same pseudonym $P$**.
-- `NDPAbuseDetector` token buckets are exhausted, triggering `NDP_RATE_ABUSE_HYSTERESIS` and `NDP_SCAN_CARDINALITY_ALERT` in under 750 milliseconds.
+- `NDPAbuseDetector` may trigger `NDP_RATE_ABUSE_HYSTERESIS` and/or `NDP_SCAN_CARDINALITY_ALERT` as the traffic is processed. No wall-clock detection-latency result is currently published.
 
 ---
 
@@ -205,7 +199,7 @@ mininet> h3 python3 attacks/ndp_flood.py
 | # | System Requirement | Compliance Status | Architectural Implementation & Proof |
 | :-: | :--- | :---: | :--- |
 | **1** | **One IPv6 LAN with 5 emulated devices** | **MET** | Implemented in `ps007_topology.py`. Provisions `fd00:abcd::/64` across Open vSwitch `s1` with 1 Gateway Router (`r1`), 1 Monitor (`m1`), and **5 emulated IoT clients (`h1`–`h5`)**. |
-| **2** | **Short-lived local pseudonyms (no permanent IDs)** | **MET** | Implemented in `pseudonym.py`. Ephemeral HMAC pseudonyms ($P$) rotate every epoch (300s). Old key `K_epoch` is actively zeroed in RAM. Zero MAC addresses stored. |
+| **2** | **Short-lived local pseudonyms (no permanent IDs)** | **IMPLEMENTED; LIMITATIONS APPLY** | Implemented in `pseudonym.py`. HMAC pseudonyms are recomputed at the configured 300-second epoch. The mutable key buffer is overwritten before replacement; this is not a guarantee of secure erasure from all copies of process memory. |
 | **3** | **Authenticated device sessions across address rotations** | **MET** | Implemented in `attribution.py` & `monitor.py`. Sessions anchored to switch ports maintain authenticated status across RFC 8981 SLAAC rotations via passive DAD NS verification. |
 | **4** | **Simulate 2 security attacks (including Rogue RAs)** | **MET** | 1. `attacks/rogue_ra.py` (Rogue RA prefix poisoning & Lifetime=0 DoS).<br>2. `attacks/ndp_flood.py` (Rotating-source NS/NA flood & horizontal target scanning). |
 | **5** | **Detect abnormal Neighbour Discovery message rates** | **MET** | Implemented in `detectors.py` (`NDPAbuseDetector`). RFC 4861 token buckets (NS/NA/RS), $n$-of-$m$ hysteresis, CUSUM drift detection, and distinct-target cardinality sweeps. |
@@ -266,11 +260,11 @@ flowchart TD
         S1["Open vSwitch (s1)<br>OpenFlow 1.3 Port Tagging"]
         M1["Security Monitor (m1)<br>fd00:abcd::2 (Promiscuous Sniffer)"]
         
-        H1["IoT Client h1<br>(RFC 8981 60s Rotation)"]
-        H2["IoT Client h2<br>(RFC 8981 60s Rotation)"]
-        H3["IoT Client h3<br>(RFC 8981 60s Rotation)"]
-        H4["IoT Client h4<br>(RFC 8981 60s Rotation)"]
-        H5["IoT Client h5<br>(RFC 8981 60s Rotation)"]
+        H1["IoT Client h1<br>(RFC 8981 temporary addresses)"]
+        H2["IoT Client h2<br>(RFC 8981 temporary addresses)"]
+        H3["IoT Client h3<br>(RFC 8981 temporary addresses)"]
+        H4["IoT Client h4<br>(RFC 8981 temporary addresses)"]
+        H5["IoT Client h5<br>(RFC 8981 temporary addresses)"]
     end
 
     R1 <-->|"Port 1 (wire: 5)"| S1
@@ -303,7 +297,7 @@ flowchart TD
     Switch -->|"Priority 1: NORMAL L2/L3 Forwarding"| Gateway["Gateway Router (r1) / Hosts"]
     Switch -->|"Priority 100: push_vlan (4100 + in_port)"| MonitorIntf["Monitor Ingress (m1-eth0)<br>ethtool rxvlan OFF"]
     
-    MonitorIntf --> MacDrop["Zero-MAC Attribution Ingress<br>Strip & Drop Ether.src immediately"]
+    MonitorIntf --> MacDrop["MAC-minimized attribution<br>Ether.src is not used by attribution"]
     
     MacDrop --> PortExtract["Extract Ingress Port from 802.1Q Tag<br>e.g. VLAN 4103 -> Session Anchor SES-PORT03"]
     
@@ -369,7 +363,7 @@ Manages the software-defined Mininet network topology.
 - **Client Configuration (`h1`–`h5`):**
   - `net.ipv6.conf.all.accept_ra=2`
   - `net.ipv6.conf.all.use_tempaddr=2` (RFC 8981 Privacy Extensions)
-  - `net.ipv6.conf.all.temp_prefered_lft=60` (Forces kernel SLAAC address rotation every 60s)
+  - `net.ipv6.conf.all.temp_prefered_lft=60` (Configures a 60-second preferred lifetime; actual rotation timing may vary)
   - `net.ipv6.conf.all.temp_valid_lft=120`
   - `net.ipv6.conf.all.max_desync_factor=0` (Removes randomized jitter for deterministic testing)
 
@@ -379,7 +373,7 @@ Manages the software-defined Mininet network topology.
 *File:* `src/attribution.py`
 
 The core attribution engine that links rotating addresses back to physical switch anchors without reading MAC addresses.
-- **Ingress MAC Dropping:** `process_raw_scapy_packet` extracts `Dot1Q.vlan`, immediately disregards `Ether.src`, and evaluates network layer payloads.
+- **MAC-minimized attribution:** `process_raw_scapy_packet` extracts `Dot1Q.vlan` and does not use `Ether.src` in attribution.
 - **RFC 4862 DAD Verification:** Validates Duplicate Address Detection syntax:
   1. Source IPv6 address MUST be the unspecified address (`::`).
   2. Hop Limit MUST be `255`.
@@ -510,7 +504,7 @@ Packaged web dashboard on Flask.
   - `--mode unauthorized`: Injects RAs from an unapproved router source or access port.
   - `--mode lifetime0`: Injects RAs with `Router Lifetime = 0`, forcing victim nodes to immediately flush default routes.
   - `--mode burst`: Transmits a rapid burst of RAs to overwhelm network queues.
-* **Detection & Auto-Mitigation:** Captured by `RogueRADetector` (RFC 6105 RA-Guard). The offending port is flagged as `ROGUE ATTACKER`, highlighted red on the dashboard, and automatically quarantined at the switch via an OpenFlow 1.3 drop rule (`table=0,priority=65000,in_port={port},actions=drop`), immediately severing the rogue attacker from the network.
+* **Expected response (not a measured result):** If detected, the monitor is intended to flag the source and attempt an OpenFlow drop rule. Verify the event, successful rule installation, and packet effect separately; mitigation latency has not been measured.
 
 ### Attack 2: Rotating-Source NDP Flood & Target Sweeping
 *Script:* `src/attacks/ndp_flood.py`
@@ -520,7 +514,7 @@ Packaged web dashboard on Flask.
   - `-r 15.0`: Transmits at 15 packets per second.
   - `--rotate-sec 2.0`: Rotates source IPv6 address every 2 seconds.
   - `--scan`: Randomizes target IPv6 addresses to simulate horizontal reconnaissance.
-* **Detection & Auto-Mitigation:** Captured by `NDPAbuseDetector`. Because packets arrive from the same physical link anchor, all rotating IPs map to the **same pseudonym $P$**, exhausting the token bucket and triggering `NDP_RATE_ABUSE_HYSTERESIS` and `NDP_SCAN_CARDINALITY_ALERT`. The monitor automatically installs an OpenFlow drop rule on `s1`, isolating the attacker port at wire rate.
+* **Expected response (not a measured result):** When the configured detector thresholds are reached, the monitor may emit `NDP_RATE_ABUSE_HYSTERESIS` or `NDP_SCAN_CARDINALITY_ALERT` and attempt an OpenFlow drop rule. Verify the alert and installed flow in OVS; traffic suppression and latency have not been measured.
 
 ---
 

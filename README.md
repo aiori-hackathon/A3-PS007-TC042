@@ -16,25 +16,25 @@ https://www.youtube.com/watch?v=1-zt2yrMSWA - Demo Video and Project Overview
 
 ## 1. Project Overview & Architectural Highlights
 
-Modern Internet of Things (IoT) devices in IPv6 subnets utilize **RFC 8981 (Privacy Extensions for SLAAC)** to prevent tracking by third-party observers. Endpoints periodically randomize their interface identifiers (IIDs) and rotate their global unicast IPv6 addresses (e.g. every 60 seconds).
+Modern Internet of Things (IoT) devices in IPv6 subnets can use **RFC 8981 (Privacy Extensions for SLAAC)** to reduce address-based tracking. The Mininet profile configures a 60-second preferred lifetime for temporary addresses; actual kernel rotation timing can vary.
 
-In traditional Network Intrusion Detection Systems (NIDS), operators track rotating addresses by binding them back to Layer 2 Ethernet MAC addresses (`Ether.src`). However, in zero-trust, privacy-preserving, or multi-tenant subnets, **hardware MAC fingerprinting is strictly forbidden** due to surveillance risks, device profiling, and regulatory mandates. Furthermore, malicious nodes exploit RFC 8981 address rotation by generating **rotating-source Neighbor Discovery Protocol (NDP) floods**, blinding conventional per-IP rate limiters.
+Some Network Intrusion Detection Systems (NIDS) correlate rotating addresses with Layer 2 Ethernet MAC addresses (`Ether.src`). PS-007's attribution path instead uses VLAN/session anchors. Per-IP rate limiting can be evaded by address rotation when each address stays below its configured threshold.
 
 ### The PS-007 Solution:
-1. **Zero Hardware MAC Fingerprinting:** All Layer 2 Ethernet source addresses are stripped and dropped immediately upon ingress. No MAC address is ever recorded in RAM, persisted to disk, or broadcast in telemetry.
+1. **MAC-minimized attribution:** The attribution logic does not read or store `Ether.src`; it uses VLAN/session anchors instead.
 2. **Deterministic Link-Anchor Attribution:** OpenFlow 1.3 pushes an 802.1Q VLAN tag (`4100 + in_port`) on mirrored packets. The monitor derives a local session anchor (`SES-PORTxx`) directly from physical switch topology.
-3. **Epoch-Keyed Ephemeral Pseudonyms:** Anchors map to short-lived, un-linkable 8-character pseudonyms:
+3. **Epoch-Keyed Pseudonyms:** Anchors map to 8-character pseudonyms:
    $$P = \text{HMAC-SHA256}(K_{\text{epoch}}, \; \text{tenant} \parallel \text{session})[0:8]$$
    *(Implemented as `P = HMAC(K_epoch, tenant || session_id)[:8]`)*
-   When epochs rotate (every 300s), old keys are actively overwritten with zeroes in RAM for forward secrecy.
+   The configured epoch is 300 seconds. The mutable key buffer is overwritten before replacement; this does not guarantee erasure of all memory copies.
 4. **Passive RFC 4862 DAD Tracking (Primary Mode A):** IoT clients remain 100% black boxes running standard Linux kernel networking. Rotations are captured passively via Duplicate Address Detection Neighbor Solicitations with strict rate bounding.
 5. **Multi-Layer Protocol Anomaly Detection:** Replaces flawed Median Absolute Deviation (MAD) heuristics with RFC 4861 token buckets, $n$-of-$m$ hysteresis, CUSUM drift detection, target cardinality scanning, and RFC 6105 RA-Guard.
-6. **Active SDN Defense & Port Auto-Quarantine:** When an attacker is proven (Rogue RA injection or rotating NDP flood), the monitor triggers OpenFlow 1.3 mitigation on switch `s1` (`table=0,priority=65000,in_port={port},actions=drop`), immediately severing the offending port from the network at wire speed.
+6. **SDN Quarantine Attempt:** On selected alerts, the monitor attempts to install an OpenFlow 1.3 drop flow on switch `s1`. Verify the installed rule and its effect in OVS; mitigation latency and packet suppression have not been measured.
 7. **Integrated Web SOC Dashboard:** Clean monitoring web dashboard running on Flask, packaged directly into `monitor.py` on `http://localhost:5000` with dedicated pages for client tracking, 2D topology mapping, attack logs, live stream console, and IP rotation chains.
 
-For complete architectural specifications, module descriptions, and formal security guarantees, see [`src/README.md`](src/README.md).  
-For the complete mathematical formulations, empirical benchmark sweeps, and defense comparison matrices, see [`src/Data and Testing.md`](src/Data%20and%20Testing.md).  
-For the AIORI infrastructure, API integration guide, and 30-mark evaluation blueprint, see [`src/AIORI_INTEGRATION.md`](src/AIORI_INTEGRATION.md).
+For the architecture, module descriptions, and documented limitations, see [`src/README.md`](src/README.md).
+For implementation parameters, test coverage, and the status of performance evaluation, see [`src/Data and Testing.md`](src/Data%20and%20Testing.md).
+For current AIORI integration status and unverified requirements, see [`src/AIORI_INTEGRATION.md`](src/AIORI_INTEGRATION.md).
 
 ---
 
@@ -47,11 +47,11 @@ flowchart TD
         S1["Open vSwitch (s1)<br>OpenFlow 1.3 Port Tagging"]
         M1["Security Monitor (m1)<br>fd00:abcd::2 (Promiscuous Sniffer)"]
         
-        H1["IoT Client h1<br>(RFC 8981 60s Rotation)"]
-        H2["IoT Client h2<br>(RFC 8981 60s Rotation)"]
-        H3["IoT Client h3<br>(RFC 8981 60s Rotation)"]
-        H4["IoT Client h4<br>(RFC 8981 60s Rotation)"]
-        H5["IoT Client h5<br>(RFC 8981 60s Rotation)"]
+        H1["IoT Client h1<br>(RFC 8981 temporary addresses)"]
+        H2["IoT Client h2<br>(RFC 8981 temporary addresses)"]
+        H3["IoT Client h3<br>(RFC 8981 temporary addresses)"]
+        H4["IoT Client h4<br>(RFC 8981 temporary addresses)"]
+        H5["IoT Client h5<br>(RFC 8981 temporary addresses)"]
     end
 
     R1 <-->|"Port 1 (wire: 5)"| S1
@@ -79,7 +79,7 @@ flowchart TD
 
 ## 3. Micro-VLAN & Wireless LAN (WLAN) IoT Architecture
 
-In production enterprise, industrial (IIoT), smart-building, and healthcare environments, **over 90% of IoT edge devices connect wirelessly** over Wi-Fi (IEEE 802.11b/g/n/ac/ax/ah HaLow) or wireless mesh protocols (Thread, Zigbee, and Matter via 6LoWPAN border routers). 
+Enterprise, industrial (IIoT), smart-building, and healthcare IoT deployments may connect devices wirelessly over Wi-Fi or mesh technologies such as Thread, Zigbee, and Matter via 6LoWPAN border routers.
 
 While wired Ethernet switches provide a physical 1-to-1 port anchor (`in_port`), wireless networks introduce two critical architectural challenges:
 1. **Shared Broadcast Medium & Peer-to-Peer Attack Surface:** In a traditional flat WLAN (shared SSID/BSS), all wireless stations share the same Layer 2 broadcast domain. A compromised sensor can transmit rogue Router Advertisements (RFC 6105) or spoof Neighbor Advertisements directly over the air to neighboring peer devices.
@@ -156,7 +156,9 @@ Micro-VLANs extend the principle of Private VLANs (PVLANs) and station isolation
 
 ---
 
-### 3.2 PS-007 Session Anchoring in WLAN Environments
+### 3.2 Proposed Session Anchoring in WLAN Environments
+
+This is a design proposal only; PS-007 has not been tested with a physical wireless AP or verified station-to-Micro-VLAN provisioning.
 
 In a Micro-VLAN wireless architecture, PS-007 functions seamlessly without requiring any code modifications:
 
@@ -167,8 +169,8 @@ In a Micro-VLAN wireless architecture, PS-007 functions seamlessly without requi
    \text{Session Anchor} = \text{SES-VLAN} \parallel \text{pad}_4(\mathrm{VID})
    $$
 
-2. **Zero Hardware MAC Ingress:**
-   The monitor immediately strips and drops `Ether.src`. Even if a wireless IoT sensor randomizes its Wi-Fi MAC address across associations, its authenticated Micro-VLAN binding maintains unbroken session continuity.
+2. **MAC-minimized attribution:**
+   The attribution path does not read or store `Ether.src`. Continuity depends on an externally provisioned, stable Micro-VLAN binding; that provisioning is not implemented here.
 3. **Ephemeral Pseudonym Derivation:**
    The invariant session anchor maps to an ephemeral pseudonym $`P`$:
 
@@ -181,18 +183,17 @@ In a Micro-VLAN wireless architecture, PS-007 functions seamlessly without requi
 
 ---
 
-### 3.3 Surgical Wireless Auto-Quarantine (Zero Collateral Damage)
+### 3.3 Proposed Wireless Quarantine (Unverified)
 
-In a conventional flat wireless network, mitigating an attacker requires disabling the entire SSID or blacklisting a MAC address (which fails instantly if the attacker randomizes their MAC).
+The following describes a possible deployment architecture, not a tested PS-007 wireless feature.
 
 Under the PS-007 Micro-VLAN architecture:
-* When an attacker is proven (such as a rogue RA injection or rotating NDP flood from `Micro-VLAN 203`), the monitor issues an OpenFlow 1.3 flow rule matching strictly the offending Micro-VLAN:
+* If a controller and switch support the described VLAN flow, an operator could apply a rule matching the offending Micro-VLAN:
   ```bash
   ovs-ofctl add-flow s1 "table=0,priority=65000,dl_vlan=203,actions=drop"
   ```
-* **Wire-Rate Surgical Isolation:** The malicious wireless node is instantly dropped at line rate ($< 4\text{ ms}$) at the switch datapath.
-* **Zero Collateral Damage:** Neighboring wireless IoT sensors (`Micro-VLAN 201`, `Micro-VLAN 202`) sharing the exact same physical AP radio, channel, and SSID continue operating with zero packet loss and zero degradation.
-* **Administrative Remediation:** The network administrator can un-quarantine the station on demand via `/api/quarantine/release?vlan=203` or the Web SOC Dashboard.
+* **Unmeasured isolation:** Rule-installation latency, packet suppression, packet loss, and impact on other stations have not been measured.
+* **Unverified integration:** The example VLAN mapping and the `/api/quarantine/release?vlan=203` route are not confirmed as an implemented end-to-end wireless workflow.
 
 ---
 
@@ -294,7 +295,7 @@ ping -6 -c 5 fd00:abcd::1
 * Client `h1` emits RFC 4862 DAD Neighbor Solicitations.
 * The Attribution Engine binds addresses to physical switch ports (`SES-PORT03`) and maps them to pseudonyms.
 * Clients appear on the dashboard client table and 2D network map.
-* **Every 60 seconds**, the Linux kernel rotates to a new temporary IPv6 address. The dashboard seamlessly records the new address in `5- ip rotation history` while preserving the authenticated session. You can inspect the client's addresses at any time:
+* The Mininet profile configures a 60-second preferred lifetime for temporary IPv6 addresses. Kernel rotation timing may vary; check whether address changes are observed in `5- ip rotation history`. Inspect the current addresses with:
   ```bash
   mininet> h1 ip -6 addr show dev h1-eth0
   ```
@@ -311,7 +312,7 @@ mininet> xterm h4
 ```
 *(Or directly from Mininet CLI: `mininet> h4 python3 attacks/rogue_ra.py`)*
 
-* **Detection:** Captured by `RogueRADetector` (RFC 6105 RA-Guard). Port 4 is immediately flagged as `ROGUE ATTACKER` and turns **solid crimson red** on the Web SOC Map and Client Table.
+* **Expected behavior (not a measured result):** If the packet is captured and detector conditions are met, the monitor is intended to flag the source. Verify the dashboard event and installed OVS rule separately; detection and mitigation latency have not been measured.
 
 ##### Attack Scenario B: Rotating-Source NDP Flood & Network Sweep
 From within Mininet, open a terminal for `h3` (or run directly from CLI):

@@ -2,7 +2,7 @@
 
 **Project:** A3-PS007-TC042  
 **Role:** Local AIORI-IMN edge measurement adapter  
-**Status:** Local and publish-ready; external AIORI credentials and endpoint are not configured
+**Status:** Local demonstration only; official AIORI contract and credentials are unavailable
 
 This document defines the integration boundary between PS-007 and the future AIORI
 infrastructure. It is intentionally local-first: the project can demonstrate,
@@ -101,10 +101,12 @@ packet capture, detection, or local SDN quarantine. The local queue should be
 bounded. When it is full, the adapter must record an explicit drop counter and
 error; it must not block the security path indefinitely.
 
-## 4. AIORI payload contract
+## 4. Proposed local payload shape
 
-Use a versioned envelope. The exact AIORI endpoint and schema version must be
-confirmed by the organizers before enabling `staging` or `publish`.
+The following are structural examples for the local adapter only, not an
+official AIORI schema or captured test data. Placeholder values are not
+observations. The exact transport, schema and authentication must be confirmed
+by the organizers before enabling publication.
 
 ### 4.1 Security incident
 
@@ -114,26 +116,26 @@ Normalize PS-007 `alert` and related `quarantine` events into this shape:
 {
   "schema_version": "aiori-imn-v1",
   "event_type": "IPV6_SECURITY_INCIDENT",
-  "event_id": "uuid-generated-per-event",
-  "observed_at": "2026-11-19T04:30:00Z",
+  "event_id": "<generated event ID>",
+  "observed_at": "<timestamp from the source event>",
   "anchor": {
-    "id": "AIORI-IN-TC042",
+    "id": "<configured local anchor ID>",
     "project": "A3-PS007-TC042",
     "subnet": "fd00:abcd::/64"
   },
   "incident": {
-    "alert_type": "NDP_RATE_ABUSE_HYSTERESIS",
+    "alert_type": "<detector alert type>",
     "severity": "HIGH",
-    "session_pseudonym": "EPOCH-SCOPED-PSEUDONYM",
-    "session_anchor": "SES-PORT08",
-    "source_ip": "fd00:abcd::cafe",
-    "target_ip": "fd00:abcd::1",
+    "session_pseudonym": "<epoch-scoped pseudonym>",
+    "session_anchor": "<local session anchor>",
+    "source_ip": "<optional source IPv6 address>",
+    "target_ip": "<optional target IPv6 address>",
     "evidence": {}
   },
   "mitigation": {
     "action": "OPENFLOW_PORT_QUARANTINE",
     "switch": "s1",
-    "port": 8
+    "port": null
   },
   "privacy": {
     "mac_addresses_transmitted": 0,
@@ -154,20 +156,20 @@ Heartbeat metrics should be derived from the local snapshot and event counters:
 {
   "schema_version": "aiori-imn-v1",
   "event_type": "IPV6_SLAAC_METRICS",
-  "event_id": "uuid-generated-per-event",
-  "observed_at": "2026-11-19T04:30:00Z",
+  "event_id": "<generated event ID>",
+  "observed_at": "<heartbeat timestamp>",
   "anchor": {
-    "id": "AIORI-IN-TC042",
+    "id": "<configured local anchor ID>",
     "subnet": "fd00:abcd::/64"
   },
   "metrics": {
-    "active_iot_devices": 5,
-    "address_rotations": 0,
-    "dad_bindings_accepted": 0,
-    "dad_bindings_rejected": 0,
-    "security_alerts": 0,
-    "quarantined_ports": 0,
-    "current_epoch_id": 1
+    "active_iot_devices": null,
+    "address_rotations": null,
+    "dad_bindings_accepted": null,
+    "dad_bindings_rejected": null,
+    "security_alerts": null,
+    "quarantined_ports": null,
+    "current_epoch_id": null
   },
   "privacy": {
     "mac_addresses_transmitted": 0,
@@ -195,16 +197,16 @@ guarantees than the local audit verifies:
 {
   "schema_version": "aiori-imn-v1",
   "event_type": "ZERO_MAC_AUDIT",
-  "event_id": "uuid-generated-per-event",
-  "observed_at": "2026-11-19T04:30:00Z",
-  "anchor_id": "AIORI-IN-TC042",
-  "status": "COMPLIANT",
+  "event_id": "<generated event ID>",
+  "observed_at": "<audit timestamp>",
+  "anchor_id": "<configured local anchor ID>",
+  "status": "<status from the local audit>",
   "results": {
-    "zero_mac_leakage": true,
-    "mac_addresses_transmitted": 0,
-    "hardware_fingerprinting_disabled": true,
-    "link_session_anchoring": true,
-    "epoch_forward_secrecy": true
+    "zero_mac_leakage": null,
+    "mac_addresses_transmitted": null,
+    "hardware_fingerprinting_disabled": null,
+    "link_session_anchoring": null,
+    "epoch_forward_secrecy": null
   }
 }
 ```
@@ -322,7 +324,6 @@ Use a staging credential first. Verify that:
 - Never put an API key in this repository.
 - Never silently fall back from a failed publish attempt to a success response.
 
-The existing uppercase [`AIORI_INTEGRATION.md`](./AIORI_INTEGRATION.md) contains
-the original architecture blueprint. This lowercase document is the operational
-local-first contract: it is safe to use before credentials exist and provides
-the checklist needed to connect a separately implemented adapter later.
+The uppercase [`AIORI_INTEGRATION.md`](./AIORI_INTEGRATION.md) records the current
+integration status. This document describes the local-first adapter and the
+unverified requirements for any future official connection.
