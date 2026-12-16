@@ -32,6 +32,20 @@ Some Network Intrusion Detection Systems (NIDS) correlate rotating addresses wit
 6. **SDN Quarantine Attempt:** On selected alerts, the monitor attempts to install an OpenFlow 1.3 drop flow on switch `s1`. Verify the installed rule and its effect in OVS; mitigation latency and packet suppression have not been measured.
 7. **Integrated Web SOC Dashboard:** Clean monitoring web dashboard running on Flask, packaged directly into `monitor.py` on `http://localhost:5000` with dedicated pages for client tracking, 2D topology mapping, attack logs, live stream console, and IP rotation chains.
 
+### Configured Project Statistics
+
+These are implementation settings, not benchmark results:
+
+| Item | Configured value |
+| --- | --- |
+| Mininet topology | 1 Open vSwitch bridge, 1 router, 1 monitor, and 5 IoT clients (8 nodes, 7 links) |
+| IPv6 network | `fd00:abcd::/64` |
+| Monitor mirroring | VLAN ID is calculated as `4100 + switch ingress port` |
+| Temporary IPv6 addresses | 60-second preferred lifetime and 120-second valid lifetime; actual address rotation timing may vary |
+| Pseudonyms | 8 hexadecimal characters; 300-second epoch by default |
+
+No reproducible live-run data currently supports detection/false-positive rates, alert or OpenFlow latency, packet loss, or mitigation effectiveness. Do not interpret the configured lifetimes or thresholds as measured performance. See [implementation parameters and test evidence](src/Data%20and%20Testing.md).
+
 For the architecture, module descriptions, and documented limitations, see [`src/README.md`](src/README.md).
 For implementation parameters, test coverage, and the status of performance evaluation, see [`src/Data and Testing.md`](src/Data%20and%20Testing.md).
 For current AIORI integration status and unverified requirements, see [`src/AIORI_INTEGRATION.md`](src/AIORI_INTEGRATION.md).
